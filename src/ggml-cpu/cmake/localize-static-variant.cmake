@@ -61,6 +61,7 @@ file(WRITE "${_keep_file}"  "${sym_init}\n${sym_score}\n")
 
 execute_process(
     COMMAND "${OBJCOPY_BIN}"
+        "--remove-section=.group"
         "--redefine-syms=${_redef_file}"
         "--keep-global-symbols=${_keep_file}"
         "${RAW_OBJ}" "${OUT_OBJ}"
