@@ -496,17 +496,20 @@ function(ggml_add_cpu_backend_variant tag_name)
         set(keep_txt "${CMAKE_CURRENT_BINARY_DIR}/cpu-${tag_name}.keep")
         set(sym_init  "ggml_backend_cpu_${variant_sym}_init")
         set(sym_score "ggml_backend_cpu_${variant_sym}_score")
+        set(loc_script "${CMAKE_CURRENT_SOURCE_DIR}/ggml-cpu/cmake/localize-static-variant.cmake")
 
-        file(WRITE "${keep_txt}" "${sym_init}\n${sym_score}\n")
         add_custom_command(
             OUTPUT "${loc_obj}"
-            COMMAND "${GGML_LD}" -r --whole-archive "$<TARGET_FILE:${variant_target}>" -o "${raw_obj}"
-            COMMAND "${GGML_OBJCOPY}"
-                --redefine-sym "ggml_backend_init=${sym_init}"
-                --redefine-sym "ggml_backend_score=${sym_score}"
-                "--keep-global-symbols=${keep_txt}"
-                "${raw_obj}" "${loc_obj}"
-            DEPENDS ${variant_target} "${keep_txt}"
+            COMMAND "${CMAKE_COMMAND}"
+                "-DVARIANT_SYM=${variant_sym}"
+                "-DVARIANT_LIB=$<TARGET_FILE:${variant_target}>"
+                "-DRAW_OBJ=${raw_obj}"
+                "-DOUT_OBJ=${loc_obj}"
+                "-DLD_BIN=${GGML_LD}"
+                "-DNM_BIN=${GGML_NM}"
+                "-DOBJCOPY_BIN=${GGML_OBJCOPY}"
+                -P "${loc_script}"
+            DEPENDS ${variant_target} "${loc_script}"
             COMMENT "Localizing static CPU backend variant ${tag_name}"
             VERBATIM
         )
@@ -531,9 +534,10 @@ if (GGML_CPU_ALL_VARIANTS)
             message(FATAL_ERROR "Static GGML_CPU_ALL_VARIANTS is currently only supported on Linux ELF")
         endif()
         find_program(GGML_LD ld)
+        find_program(GGML_NM nm)
         find_program(GGML_OBJCOPY objcopy)
-        if (NOT GGML_LD OR NOT GGML_OBJCOPY)
-            message(FATAL_ERROR "Static GGML_CPU_ALL_VARIANTS requires ld and objcopy (GNU binutils)")
+        if (NOT GGML_LD OR NOT GGML_NM OR NOT GGML_OBJCOPY)
+            message(FATAL_ERROR "Static GGML_CPU_ALL_VARIANTS requires ld, nm, and objcopy (GNU binutils)")
         endif()
         set(GGML_CPU_STATIC_ALL_VARIANTS ON)
         set(GGML_CPU_STATIC_VARIANT_OBJS "")
