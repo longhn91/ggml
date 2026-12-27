@@ -1,0 +1,62 @@
+name: verify-static-all-variants
+
+on:
+  push:
+    branches: [ feat/cpu-all-variants-static ]
+
+jobs:
+  linux-static-all-variants:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure & build static GGML_CPU_ALL_VARIANTS=ON
+        run: |
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_BACKEND_DL=OFF \
+            -DGGML_CPU_ALL_VARIANTS=ON \
+            -DGGML_NATIVE=OFF \
+            -DGGML_BUILD_TESTS=OFF \
+            -DGGML_BUILD_EXAMPLES=OFF
+          cmake --build build -j$(nproc)
+      - name: Check symbols and run runtime variant selection smoke test
+        run: |
+          echo "=== Exported ggml_backend_cpu_*_init / _score symbols ==="
+          nm -g build/src/libggml-cpu.a | grep -E "T ggml_backend_cpu_.*_(init|score)$"
+          echo "=== Link & run standalone static C smoke test ==="
+          cat <<'EOF' > smoke.c
+          #include "ggml.h"
+          #include "ggml-backend.h"
+          #include "ggml-cpu.h"
+          #include <stdio.h>
+          int main(void) {
+              ggml_backend_reg_t reg = ggml_backend_cpu_reg();
+              if (!reg) { fprintf(stderr, "null cpu reg\n"); return 1; }
+              printf("reg=%s devs=%zu\n", ggml_backend_reg_name(reg), ggml_backend_reg_dev_count(reg));
+              ggml_backend_dev_t dev = ggml_backend_reg_dev_get(reg, 0);
+              printf("dev=%s desc=%s\n", ggml_backend_dev_name(dev), ggml_backend_dev_description(dev));
+              ggml_backend_t be = ggml_backend_dev_init(dev, NULL);
+              if (!be) { fprintf(stderr, "null backend\n"); return 1; }
+              struct ggml_init_params p = { 1024 * 1024, NULL, false };
+              struct ggml_context * ctx = ggml_init(p);
+              struct ggml_tensor * a = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 4, 2);
+              struct ggml_tensor * b = ggml_new_tensor_2d(ctx, GGML_TYPE_F32, 4, 2);
+              struct ggml_tensor * c = ggml_mul_mat(ctx, a, b);
+              struct ggml_cgraph * gf = ggml_new_graph(ctx);
+              ggml_build_forward_expand(gf, c);
+              float da[8] = {1,2,3,4,5,6,7,8};
+              float db[8] = {1,0,0,1,0,1,1,0};
+              ggml_backend_tensor_set(a, da, 0, sizeof(da));
+              ggml_backend_tensor_set(b, db, 0, sizeof(db));
+              enum ggml_status st = ggml_backend_graph_compute(be, gf);
+              float dc[4] = {0};
+              ggml_backend_tensor_get(c, dc, 0, sizeof(dc));
+              printf("status=%d out=[%.1f, %.1f, %.1f, %.1f]\n", (int)st, dc[0], dc[1], dc[2], dc[3]);
+              ggml_free(ctx);
+              ggml_backend_free(be);
+              return (st == GGML_STATUS_SUCCESS && dc[0] == 5.0f && dc[1] == 13.0f && dc[2] == 5.0f && dc[3] == 13.0f) ? 0 : 2;
+          }
+          EOF
+          gcc -O2 -Iinclude smoke.c build/src/libggml.a build/src/libggml-cpu.a build/src/libggml-base.a -lstdc++ -lpthread -lm -ldl -lgomp -o smoke
+          ./smoke
