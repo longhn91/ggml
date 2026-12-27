@@ -504,7 +504,7 @@ function(ggml_add_cpu_backend_variant tag_name)
             COMMAND "${GGML_OBJCOPY}"
                 --redefine-sym "ggml_backend_init=${sym_init}"
                 --redefine-sym "ggml_backend_score=${sym_score}"
-                --keep-global-symbols="${keep_txt}"
+                "--keep-global-symbols=${keep_txt}"
                 "${raw_obj}" "${loc_obj}"
             DEPENDS ${variant_target} "${keep_txt}"
             COMMENT "Localizing static CPU backend variant ${tag_name}"
